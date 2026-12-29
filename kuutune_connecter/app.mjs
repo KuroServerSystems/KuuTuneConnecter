@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { HomeAssistantProvider } from "./home-assistant.mjs";
 import { discoverDevices } from "./discovery.mjs";
-import { createInventoryPublisher, createPowerReceiver } from "./cloud-inventory.mjs";
+import { createCommandGate, createInventoryPublisher, createPowerReceiver } from "./cloud-inventory.mjs";
 import { matterServerAddress, readMatterDirect, sendMatterClimate } from "./matter-direct.mjs";
 
 import { sendMatterPower } from "./matter-standalone.mjs";
@@ -20,9 +20,9 @@ const authorizedPower = new Map(devices.filter(device => device.power).map(devic
 const authorizedClimate = new Map(devices.filter(device => device.climate).map(device => [device.climate, device.id]));
 const publishInventory = createInventoryPublisher(cloud, fetch,
     cloud?.receive_power ? new Set([...authorizedPower.keys(), ...authorizedClimate.keys()]) : new Set());
-let commandTargets = new Map();
+const commandGate = createCommandGate();
 const receivePower = createPowerReceiver(cloud, async (endpoint, powerOn, climate, fan, expiresAt, humidifier) => {
-    const target = commandTargets.get(endpoint);
+    const target = commandGate.lookup(endpoint);
     if (!target || activeCommands.has(target.id) || (target.capability === "climate") !== Boolean(climate)) return false;
     const device = target.id;
     activeCommands.add(device);
@@ -66,23 +66,26 @@ function discover() {
     return discoveryInProgress;
 }
 
+async function prepareInventory() {
+    const discovery = await discover();
+    const targets = new Map(discovery.flatMap(device => device.endpoints.flatMap(endpoint => {
+        if (!endpoint.available) return [];
+        const id = endpoint.capability === "power" ? authorizedPower.get(endpoint.entityId) ??
+            (endpoint.matterPower ? authorizedPower.get(endpoint.matterPowerAuthorizedBy) : undefined)
+            : endpoint.capability === "climate" ? authorizedClimate.get(endpoint.entityId) : undefined;
+        return id ? [[endpoint.id.toLowerCase(), { id, capability: endpoint.capability, matterPower: endpoint.matterPower,
+            matterClimate: endpoint.matterClimate, homeAssistantIntegration: endpoint.homeAssistantIntegration }]] : [];
+    })));
+    const derivedMatterPower = new Set(discovery.flatMap(device => device.endpoints
+        .filter(endpoint => cloud?.receive_power && authorizedPower.has(endpoint.matterPowerAuthorizedBy))
+        .map(endpoint => endpoint.entityId)));
+    return { discovery, targets, derivedMatterPower };
+}
+
 async function syncInventory() {
     try {
-        const discovery = await discover();
-        commandTargets = new Map(discovery.flatMap(device => device.endpoints.flatMap(endpoint => {
-            if (!endpoint.available) return [];
-            const id = endpoint.capability === "power" ? authorizedPower.get(endpoint.entityId) ??
-                (endpoint.matterPower ? authorizedPower.get(endpoint.matterPowerAuthorizedBy) : undefined)
-                : endpoint.capability === "climate" ? authorizedClimate.get(endpoint.entityId) : undefined;
-            return id ? [[endpoint.id.toLowerCase(), { id, capability: endpoint.capability, matterPower: endpoint.matterPower,
-                matterClimate: endpoint.matterClimate, homeAssistantIntegration: endpoint.homeAssistantIntegration }]] : [];
-        })));
-        const derivedMatterPower = new Set(discovery.flatMap(device => device.endpoints
-            .filter(endpoint => cloud?.receive_power && authorizedPower.has(endpoint.matterPowerAuthorizedBy))
-            .map(endpoint => endpoint.entityId)));
-        await publishInventory(discovery, derivedMatterPower);
+        await commandGate.synchronize(prepareInventory, publishInventory);
     } catch {
-        commandTargets.clear();
         console.warn("KuuTune: inventory synchronization failed.");
     } finally {
         setTimeout(syncInventory, 60_000).unref();
@@ -90,7 +93,7 @@ async function syncInventory() {
 }
 
 async function pollPower() {
-    try { if (commandTargets.size) await receivePower(); }
+    try { await commandGate.poll(receivePower); }
     catch { console.warn("KuuTune: power synchronization failed."); }
     finally { setTimeout(pollPower, 3000).unref(); }
 }

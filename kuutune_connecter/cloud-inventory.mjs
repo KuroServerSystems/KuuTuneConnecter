@@ -71,7 +71,7 @@ export function createPowerReceiver(settings, dispatch, fetchRequest = fetch) {
         signal: AbortSignal.timeout(5_000),
     });
     const recent = new Map();
-    return async () => {
+    return async (isCurrent = () => true) => {
         const response = await post(`${url}?fan=true&humidifier=true`);
         if (response.status === 204) return;
         if (response.status !== 200) throw new Error(`KuuTune power HTTP ${response.status}`);
@@ -97,7 +97,7 @@ export function createPowerReceiver(settings, dispatch, fetchRequest = fetch) {
         let accepted = false;
         try {
             const endpointId = command.endpointId.replaceAll("-", "").toLowerCase();
-            accepted = (await dispatch(endpointId, command.powerOn,
+            accepted = isCurrent() && (await dispatch(endpointId, command.powerOn,
                 climate ? { mode: command.climateMode, temperatureC: command.temperatureC, expiresAt: expires } : null,
                 fan ? { percentage: command.fanPercentage, expiresAt: expires } : null, expires,
                 humidifier ? { percentage: command.humidifierPercentage, expiresAt: expires } : null)) === true;
@@ -105,5 +105,27 @@ export function createPowerReceiver(settings, dispatch, fetchRequest = fetch) {
         catch { /* The request may have reached Home Assistant. Never issue it again. */ }
         const receipt = await post(`${url}/${command.id}/${accepted ? 1 : 0}`);
         if (!receipt.ok) throw new Error(`KuuTune receipt HTTP ${receipt.status}`);
+    };
+}
+
+// The receiver and its duplicate-command cache survive inventory changes.
+export function createCommandGate() {
+    let generation;
+    return {
+        async synchronize(prepare, publish) {
+            const current = {};
+            generation = current;
+            const { discovery, targets, derivedMatterPower } = await prepare();
+            if (generation !== current) return;
+            await publish(discovery, derivedMatterPower);
+            if (generation === current) current.targets = targets;
+        },
+        async poll(receive) {
+            const current = generation;
+            if (current?.targets?.size) await receive(() => current === generation);
+        },
+        lookup(endpoint) {
+            return generation?.targets?.get(endpoint);
+        },
     };
 }
