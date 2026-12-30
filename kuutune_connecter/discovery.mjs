@@ -224,6 +224,36 @@ export function groupDevices(devices, entities, states, approvedDevices = []) {
     for (const [output, aliases] of controlAliases) {
         if (aliases.size === 1) output.controlCloudId = aliases.values().next().value;
     }
+    // Never infer HA switch permission merely from the direct Matter association.
+    const optedIn = approvedDevices.some(d => d.ha_matter_power);
+    for (const device of optedIn ? groups.values() : []) {
+        const cloud = device.controlCloudId?.toLowerCase();
+        if (!cloud || compactHardwareAddress(cloud) !== cloud ||
+            [...groups.values()].filter(d => d.controlCloudId?.toLowerCase() === cloud).length !== 1) continue;
+        const matches = [];
+        for (const endpoint of device.endpoints) {
+            if (!endpoint.matterPowerSourceId || !endpoint.available || typeof endpoint.powerOn !== "boolean" ||
+                !/^switch\.[a-z0-9_]+$/.test(endpoint.entityId)) continue;
+            const source = endpoint.matterPowerAuthorizedBy;
+            const owners = approvedDevices.filter(d => d.power === source || d.ha_matter_power === endpoint.entityId);
+            if (owners.length !== 1 || owners[0].power !== source || owners[0].ha_matter_power !== endpoint.entityId ||
+                owners[0].control_cloud_id?.toLowerCase() !== cloud || approvedDevices.some(d => d.power === endpoint.entityId)) continue;
+            const unique = (id, name) => entities.filter(e => e.id === id || e.entity_id === name);
+            const vendor = unique(endpoint.matterPowerSourceId, source);
+            const target = unique(endpoint.id, endpoint.entityId);
+            if (vendor.length !== 1 || target.length !== 1 || vendor[0].disabled_by || vendor[0].hidden_by ||
+                uniqueHardwareAddress(devicesById.get(vendor[0].device_id)) !== cloud ||
+                compactHardwareAddress(devicesById.get(target[0].device_id)?.serial_number) !== cloud) continue;
+            const authorizedSources = entities.filter(e => e.device_id === vendor[0].device_id &&
+                e.platform === "switchbot" && approvedDevices.some(item => item.power === e.entity_id));
+            if (authorizedSources.length !== 1 || devices.filter(d => d.id === vendor[0].device_id).length !== 1 ||
+                devices.filter(d => d.id === target[0].device_id).length !== 1) continue;
+            matches.push({ endpoint, binding: { source, cloud, owner: owners[0].id, entity: endpoint.entityId,
+                sourceId: vendor[0].id, endpointId: endpoint.id, vendor: vendor[0].device_id, target: target[0].device_id } });
+        }
+        if (matches.length === 1)
+            Object.defineProperty(matches[0].endpoint, "haMatter", { value: matches[0].binding });
+    }
     return [...groups.values()].sort((left, right) => left.name.localeCompare(right.name))
         .map(({ nameRank, ...group }) => group);
 }

@@ -194,3 +194,20 @@ function declareSensor(entityId, assigned) {
     }
     assigned.add(entityId);
 }
+
+// The configured Bluetooth device stays locked by the caller throughout this check and send.
+export async function sendHaMatterPower(binding, command, discover, current, token, fetchRequest = fetch) {
+    const { powerOn: on, climate, fan, humidifier, expiresAt } = command;
+    if (climate != null || fan != null || humidifier != null) return false;
+    if (typeof on !== "boolean" || !Number.isFinite(expiresAt) || Date.now() >= expiresAt) return false;
+    const matches = (await discover()).flatMap(d => d.endpoints)
+        .filter(e => e.id === binding.endpointId);
+    const fresh = matches[0]?.haMatter;
+    if (matches.length !== 1 || !fresh || !matches[0].available ||
+        JSON.stringify(fresh) !== JSON.stringify(binding) || !/^switch\.[a-z0-9_]+$/.test(fresh.entity) ||
+        !current() || Date.now() >= expiresAt) return false;
+    const destination = new HomeAssistantProvider({ token, fetchRequest,
+        devices: [{ id: binding.owner, power: fresh.entity }] });
+    await destination.setPower(binding.owner, on);
+    return true;
+}

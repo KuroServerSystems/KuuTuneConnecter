@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { HomeAssistantProvider } from "./home-assistant.mjs";
+import { HomeAssistantProvider, sendHaMatterPower } from "./home-assistant.mjs";
 import { discoverDevices } from "./discovery.mjs";
 import { createCommandGate, createInventoryPublisher, createPowerReceiver } from "./cloud-inventory.mjs";
 import { matterServerAddress, readMatterDirect, sendMatterClimate } from "./matter-direct.mjs";
@@ -27,6 +27,11 @@ const receivePower = createPowerReceiver(cloud, async (endpoint, powerOn, climat
     const device = target.id;
     activeCommands.add(device);
     try {
+        if (target.haMatter) {
+            return await sendHaMatterPower(target.haMatter, { powerOn, climate, fan, humidifier, expiresAt },
+                () => discoverDevices(process.env.SUPERVISOR_TOKEN, devices),
+                () => commandGate.lookup(endpoint) === target, process.env.SUPERVISOR_TOKEN);
+        }
         if (target.matterPower) return !fan && !humidifier && await sendMatterPower(matterAddress, target.matterPower, powerOn, expiresAt);
         if (target.matterClimate) return await sendMatterClimate(matterAddress, target.matterClimate, climate);
         if (climate) await provider.setClimate(device, climate.mode, climate.temperatureC, climate.expiresAt);
@@ -71,9 +76,9 @@ async function prepareInventory() {
     const targets = new Map(discovery.flatMap(device => device.endpoints.flatMap(endpoint => {
         if (!endpoint.available) return [];
         const id = endpoint.capability === "power" ? authorizedPower.get(endpoint.entityId) ??
-            (endpoint.matterPower ? authorizedPower.get(endpoint.matterPowerAuthorizedBy) : undefined)
+            (endpoint.matterPower || endpoint.haMatter ? authorizedPower.get(endpoint.matterPowerAuthorizedBy) : undefined)
             : endpoint.capability === "climate" ? authorizedClimate.get(endpoint.entityId) : undefined;
-        return id ? [[endpoint.id.toLowerCase(), { id, capability: endpoint.capability, matterPower: endpoint.matterPower,
+        return id ? [[endpoint.id.toLowerCase(), { id, capability: endpoint.capability, haMatter: endpoint.haMatter, matterPower: endpoint.matterPower,
             matterClimate: endpoint.matterClimate, homeAssistantIntegration: endpoint.homeAssistantIntegration }]] : [];
     })));
     const derivedMatterPower = new Set(discovery.flatMap(device => device.endpoints

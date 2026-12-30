@@ -20,11 +20,13 @@ export function createInventoryPublisher(settings, fetchRequest = fetch, allowed
             ...(controlCloudId && endpoints.some(endpoint => allowed.has(endpoint.entityId) || derivedMatterPower.has(endpoint.entityId)) ? { controlCloudId } : {}),
             endpoints: endpoints.map(({ id, entityId, transport, capability, available: detected, reading, powerOn,
                 climateFanFallbackOff, climateModes, fanSpeed, fanPercentage, climateReading, homeAssistantIntegration,
-                humidifierOutput, humidifierPercentage, matterPowerSourceId }) => {
+                humidifierOutput, humidifierPercentage, matterPowerSourceId, haMatter }) => {
                 const derived = derivedMatterPower.has(entityId);
                 const available = detected && !(derived && transport === "matter" && !allowed.has(entityId));
                 return {
                     id, transport, capability, available,
+                    ...(haMatter && derived && detected && !available && transport === "matter" &&
+                        allowed.has(haMatter.source) && typeof powerOn === "boolean" ? { haMatterPowerOn: powerOn } : {}),
                     ...(homeAssistantIntegration ? { homeAssistantIntegration } : {}),
                     ...(["power", "climate"].includes(capability) && (allowed.has(entityId) || derived) ? { controllable: true } : {}),
                     ...(derived && transport === "matter" && matterPowerSourceId ? { matterPowerSourceId } : {}),
