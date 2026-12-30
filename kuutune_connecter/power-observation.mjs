@@ -7,14 +7,19 @@ export const systemClock = {
 
 // A read that stalls or changes generation cannot establish continuous agreement.
 export async function observePower(on, read, clock = systemClock, attributesMatch = () => true) {
-    const start = clock.now(), deadline = start + 15000;
+    const start = clock.now();
+    const reflectBy = start + 20_000;
+    const deadline = start + 25_000;
+    const stableFor = on ? 5000 : 3000;
     let confirmed, previous, changes;
     try {
-        while (clock.now() < deadline) {
+        while (clock.now() <= deadline) {
             const startedRead = clock.now();
-            const sample = await read(deadline - startedRead);
+            if (confirmed == null && startedRead > reflectBy) return "Mismatch";
+            const phaseEnd = confirmed == null ? reflectBy : deadline;
+            const sample = await read(Math.max(1, phaseEnd - startedRead));
             const now = clock.now();
-            if (now >= deadline || now - startedRead > 2000 || (previous != null && now - previous > 2000)) return "Unknown";
+            if (now > deadline || now - startedRead > 2000 || (previous != null && now - previous > 2000)) return "Unknown";
             previous = now;
             const { matter, bluetooth } = sample;
             if (![matter, bluetooth].every(x => x === "on" || x === "off")) return "Unknown";
@@ -25,6 +30,7 @@ export async function observePower(on, read, clock = systemClock, attributesMatc
                 clock.log({ status: "Mismatch", elapsedMs: now - start, matter, bluetooth, changes: times });
                 return "Mismatch";
             }
+            if (confirmed == null && (now > reflectBy || (!match && now === reflectBy))) return "Mismatch";
             if (match && confirmed == null) {
                 confirmed = now;
                 changes = times;
@@ -32,8 +38,9 @@ export async function observePower(on, read, clock = systemClock, attributesMatc
             } else if (!match) {
                 clock.log({ status: "Waiting", matter, bluetooth, elapsedMs: now - start, changes: times });
             }
-            if (confirmed != null && now - confirmed >= (on ? 5000 : 3000)) return "Stable";
-            await clock.sleep(Math.max(0, Math.min(1000 - (now - startedRead), deadline - now)));
+            if (confirmed != null && now - confirmed >= stableFor) return "Stable";
+            if (now >= deadline) return "Unknown";
+            await clock.sleep(Math.max(0, Math.min(1000 - (now - startedRead), (confirmed == null ? reflectBy : deadline) - now)));
         }
         return confirmed == null ? "Mismatch" : "Unknown";
     } catch {
