@@ -1,4 +1,7 @@
 # KuuTuneConnecter
+
+## 0.9.11 HAOS経由の電源状態確認（2026-12-30）
+HAOS経由のMatter固定電源では、同一機器への送信を5秒以上空け、受付後は約1秒ごとにMatterとBluetoothを照合します。15秒以内にOFFが3秒間、ONが5秒間連続で一致した場合に成功とします。確認できない場合は自動再送しません。 模擬試験で一時的なONからOFFに戻る事象を確認。実機での連続切替は未受入。設定変更と実機操作は個別承認後に行います。
 更新: 2026-12-30 JST
 ## 目的・正本
 Home Assistant OS向け公開ローカル連携アプリ。正本は本公開GitHubリポジトリ、Apache-2.0。導入はREADME.md、設定はkuutune_connecter/DOCS.md。MarkdownはLF。

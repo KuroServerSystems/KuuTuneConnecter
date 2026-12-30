@@ -26,7 +26,7 @@ export function createInventoryPublisher(settings, fetchRequest = fetch, allowed
                 return {
                     id, transport, capability, available,
                     ...(haMatter && derived && detected && !available && transport === "matter" &&
-                        allowed.has(haMatter.source) && typeof powerOn === "boolean" ? { haMatterPowerOn: powerOn } : {}),
+                        allowed.has(haMatter.source) && typeof powerOn === "boolean" ? { haMatterPowerOn: powerOn, haMatterStability: true } : {}),
                     ...(homeAssistantIntegration ? { homeAssistantIntegration } : {}),
                     ...(["power", "climate"].includes(capability) && (allowed.has(entityId) || derived) ? { controllable: true } : {}),
                     ...(derived && transport === "matter" && matterPowerSourceId ? { matterPowerSourceId } : {}),
@@ -99,10 +99,21 @@ export function createPowerReceiver(settings, dispatch, fetchRequest = fetch) {
         let accepted = false;
         try {
             const endpointId = command.endpointId.replaceAll("-", "").toLowerCase();
-            accepted = isCurrent() && (await dispatch(endpointId, command.powerOn,
+            const result = isCurrent() && await dispatch(endpointId, command.powerOn,
                 climate ? { mode: command.climateMode, temperatureC: command.temperatureC, expiresAt: expires } : null,
                 fan ? { percentage: command.fanPercentage, expiresAt: expires } : null, expires,
-                humidifier ? { percentage: command.humidifierPercentage, expiresAt: expires } : null)) === true;
+                humidifier ? { percentage: command.humidifierPercentage, expiresAt: expires } : null);
+            if (result?.observation) {
+                // Keep polling other devices. Never retry a command or a lost receipt.
+                void result.observation.then(async status => {
+                    if (!["Stable", "Mismatch", "Unknown", "Rejected"].includes(status)) status = "Unknown";
+                    console.info("HA Matter", new Date().toISOString(), status);
+                    const receipt = await post(`${url}/${command.id}/${status === "Stable" ? 1 : 0}?observation=${status}`);
+                    if (!receipt.ok) throw new Error("Observation receipt rejected");
+                }).catch(() => console.warn("KuuTune: observation receipt failed."));
+                return;
+            }
+            accepted = result === true;
         }
         catch { /* The request may have reached Home Assistant. Never issue it again. */ }
         const receipt = await post(`${url}/${command.id}/${accepted ? 1 : 0}`);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { observePower, systemClock } from "./power-observation.mjs";
 const SUPERVISOR_API = "http://supervisor/core/api/";
 const SENSOR_ID = /^sensor\.[a-z0-9_]+$/;
 const SWITCH_ID = /^(switch|fan|humidifier)\.[a-z0-9_]+$/;
@@ -195,19 +196,48 @@ function declareSensor(entityId, assigned) {
     assigned.add(entityId);
 }
 
-// The configured Bluetooth device stays locked by the caller throughout this check and send.
-export async function sendHaMatterPower(binding, command, discover, current, token, fetchRequest = fetch) {
+// The caller holds the physical device lock until the terminal observation.
+const lastPower = new Map();
+export async function sendHaMatterPower(binding, command, discover, current, token, fetchRequest = fetch,
+    clock = systemClock, history = lastPower) {
     const { powerOn: on, climate, fan, humidifier, expiresAt } = command;
-    if (climate != null || fan != null || humidifier != null) return false;
-    if (typeof on !== "boolean" || !Number.isFinite(expiresAt) || Date.now() >= expiresAt) return false;
-    const matches = (await discover()).flatMap(d => d.endpoints)
-        .filter(e => e.id === binding.endpointId);
-    const fresh = matches[0]?.haMatter;
-    if (matches.length !== 1 || !fresh || !matches[0].available ||
-        JSON.stringify(fresh) !== JSON.stringify(binding) || !/^switch\.[a-z0-9_]+$/.test(fresh.entity) ||
-        !current() || Date.now() >= expiresAt) return false;
+    if (climate != null || fan != null || humidifier != null || typeof on !== "boolean" ||
+        !Number.isFinite(expiresAt) || Date.now() >= expiresAt ||
+        !/^switch\.[a-z0-9_]+$/.test(binding.entity) || !SWITCH_ID.test(binding.source)) return "Rejected";
+    async function valid() {
+        const matches = (await discover()).flatMap(d => d.endpoints).filter(e => e.id === binding.endpointId);
+        return matches.length === 1 && matches[0].available && current() &&
+            JSON.stringify(matches[0].haMatter) === JSON.stringify(binding);
+    }
+    const read = async (id, remaining) => {
+        const response = await fetchRequest(new URL("states/" + id, SUPERVISOR_API), {
+            method: "GET", headers: { Authorization: "Bearer " + token }, redirect: "error", cache: "no-store",
+            signal: AbortSignal.timeout(Math.max(1, Math.ceil(Math.min(remaining, 1500)))),
+        });
+        if (!response.ok) throw new Error("Power observation unavailable");
+        const state = await response.json();
+        if (state.entity_id !== id || !Number.isFinite(Date.parse(state.last_changed)))
+            throw new Error("Invalid power observation");
+        return state;
+    };
+    if (!await valid()) return "Rejected";
     const destination = new HomeAssistantProvider({ token, fetchRequest,
-        devices: [{ id: binding.owner, power: fresh.entity }] });
-    await destination.setPower(binding.owner, on);
-    return true;
+        devices: [{ id: binding.owner, power: binding.entity }] });
+    const sent = clock.now(), intervalMs = sent - (history.get(binding.cloud) ?? -Infinity);
+    if (intervalMs < 5000 || Date.now() >= expiresAt || !current()) return "Rejected";
+    history.set(binding.cloud, sent);
+    clock.log({ status: "Sending", on, intervalMs: Number.isFinite(intervalMs) ? intervalMs : null });
+    try {
+        await destination.setPower(binding.owner, on);
+        clock.log({ status: "Accepted", elapsedMs: clock.now() - sent });
+        const result = await observePower(on, async remaining => {
+            if (!current()) throw new Error("Inventory changed");
+            const [m, b] = await Promise.all([read(binding.entity, remaining), read(binding.source, remaining)]);
+            return { matter: m.state, bluetooth: b.state, matterChanged: Date.parse(m.last_changed), bluetoothChanged: Date.parse(b.last_changed) };
+        }, clock);
+        if (result === "Stable" && !await valid()) return "Unknown";
+        return result;
+    } catch {
+        return "Unknown";
+    }
 }

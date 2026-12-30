@@ -23,15 +23,19 @@ const publishInventory = createInventoryPublisher(cloud, fetch,
 const commandGate = createCommandGate();
 const receivePower = createPowerReceiver(cloud, async (endpoint, powerOn, climate, fan, expiresAt, humidifier) => {
     const target = commandGate.lookup(endpoint);
+    if (target?.haMatter) {
+        if (activeCommands.has(target.id)) return { observation: Promise.resolve("Rejected") };
+        activeCommands.add(target.id);
+        const observation = sendHaMatterPower(target.haMatter, { powerOn, climate, fan, humidifier, expiresAt },
+            () => discoverDevices(process.env.SUPERVISOR_TOKEN, devices),
+            () => commandGate.lookup(endpoint) === target, process.env.SUPERVISOR_TOKEN)
+            .catch(() => "Unknown").finally(() => activeCommands.delete(target.id));
+        return { observation };
+    }
     if (!target || activeCommands.has(target.id) || (target.capability === "climate") !== Boolean(climate)) return false;
     const device = target.id;
     activeCommands.add(device);
     try {
-        if (target.haMatter) {
-            return await sendHaMatterPower(target.haMatter, { powerOn, climate, fan, humidifier, expiresAt },
-                () => discoverDevices(process.env.SUPERVISOR_TOKEN, devices),
-                () => commandGate.lookup(endpoint) === target, process.env.SUPERVISOR_TOKEN);
-        }
         if (target.matterPower) return !fan && !humidifier && await sendMatterPower(matterAddress, target.matterPower, powerOn, expiresAt);
         if (target.matterClimate) return await sendMatterClimate(matterAddress, target.matterClimate, climate);
         if (climate) await provider.setClimate(device, climate.mode, climate.temperatureC, climate.expiresAt);
