@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from "node:crypto";
 
+import { thermostatFlags } from "./read-flags.mjs";
 const ATTRIBUTE = new Map([["temperature", "1026/0"], ["humidity", "1029/0"], ["power", "6/0"], ["climate", "513/0"]]);
 const MATTER_ID = /^([0-9a-f]{16})-([0-9a-f]{16})-(?:MatterNodeDevice|\d+)-(\d+)-.+-(1026|1029|6|513)-0$/i;
 
@@ -96,6 +97,7 @@ export async function readMatterDirect(address, devices, openSocket = url => new
                                 } : undefined;
                                 target.device.endpoints.push({ id, entityId: target.endpoint.entityId,
                                     transport: "matter-direct", capability: "climate", available: true, climateModes, climateReading,
+                                    ...thermostatFlags(read(65531), Number.isInteger(read(17)) || Number.isInteger(read(18))),
                                     matterClimate: { fabric: BigInt("0x" + target.fabric).toString(), nodeId: target.nodeId, endpoint: ep, modes: climateModes } });
                                 continue;
                             }
@@ -106,7 +108,7 @@ export async function readMatterDirect(address, devices, openSocket = url => new
                                 if (typeof raw === "boolean" && Array.isArray(accepted) && accepted.includes(0) && accepted.includes(1)) {
                                     const id = createHash("sha256").update("matter-power:" + target.endpoint.id.toLowerCase()).digest("hex").slice(0, 32);
                                     target.device.endpoints.push({ id, entityId: target.endpoint.entityId,
-                                        transport: "matter-direct", capability: "power", available: true, powerOn: raw,
+                                        transport: "matter-direct", capability: "power", available: true, powerOn: raw, readFlags: 1,
                                         matterPowerAuthorizedBy: target.endpoint.matterPowerAuthorizedBy,
                                         matterPower: { fabric: BigInt("0x" + target.fabric).toString(), nodeId: target.nodeId, endpoint: Number(path[0]) } });
                                 }
@@ -135,7 +137,7 @@ export async function readMatterDirect(address, devices, openSocket = url => new
 function attributePaths({ endpoint, path }) {
     if (endpoint.capability === "power") return [path, path.replace(/0$/, "65529")];
     if (endpoint.capability === "climate")
-        return [3, 4, 5, 6, 17, 18, 21, 22, 23, 24, 28, 65532].map(id => path.replace(/0$/, String(id)));
+        return [3, 4, 5, 6, 17, 18, 21, 22, 23, 24, 28, 65531, 65532].map(id => path.replace(/0$/, String(id)));
     return [path];
 }
 

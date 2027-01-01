@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CLIMATE_MODES, parseSensorState } from "./home-assistant.mjs";
+import { haFlags } from "./read-flags.mjs";
 const REGISTRY_URL = "ws://supervisor/core/websocket";
 const QUERIES = ["config/device_registry/list", "config/entity_registry/list", "get_states"];
 const PLATFORMS = new Map([["matter", "matter"], ["switchbot", "bluetooth"]]);
@@ -101,6 +102,7 @@ export function groupDevices(devices, entities, states, approvedDevices = []) {
         group.endpoints.push({
             id: entity.id,
             entityId: entity.entity_id,
+            readFlags: haFlags(domain, state),
             transport,
             ...(entity.platform === "switchbot" ? { homeAssistantIntegration: "switchbot-bluetooth" } : {}),
             ...(transport === "matter" ? { matterId: entity.unique_id } : {}),

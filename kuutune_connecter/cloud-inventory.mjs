@@ -20,11 +20,13 @@ export function createInventoryPublisher(settings, fetchRequest = fetch, allowed
             ...(controlCloudId && endpoints.some(endpoint => allowed.has(endpoint.entityId) || derivedMatterPower.has(endpoint.entityId)) ? { controlCloudId } : {}),
             endpoints: endpoints.map(({ id, entityId, transport, capability, available: detected, reading, powerOn,
                 climateFanFallbackOff, climateModes, fanSpeed, fanPercentage, climateReading, homeAssistantIntegration,
-                humidifierOutput, humidifierPercentage, matterPowerSourceId, haMatter }) => {
+                humidifierOutput, humidifierPercentage, matterPowerSourceId, haMatter, readFlags, absentFlags }) => {
                 const derived = derivedMatterPower.has(entityId);
                 const available = detected && !(derived && transport === "matter" && !allowed.has(entityId));
                 return {
                     id, transport, capability, available,
+                    ...(available && Number.isInteger(readFlags) && readFlags ? { readFlags } : {}),
+                    ...(available && absentFlags === 16384 ? { absentFlags } : {}),
                     ...(haMatter && derived && detected && !available && transport === "matter" &&
                         allowed.has(haMatter.source) && typeof powerOn === "boolean" ? { haMatterPowerOn: powerOn, haMatterStability: true } : {}),
                     ...(homeAssistantIntegration ? { homeAssistantIntegration } : {}),
@@ -45,7 +47,11 @@ export function createInventoryPublisher(settings, fetchRequest = fetch, allowed
                 };
             }),
         }));
-        const body = JSON.stringify(devices);
+        let body = JSON.stringify(devices);
+        if (Buffer.byteLength(body) > 96 * 1024) {
+            body = JSON.stringify(devices, (key, value) =>
+                key === "readFlags" || key === "absentFlags" ? undefined : value);
+        }
         if (devices.length > 200 || Buffer.byteLength(body) > 96 * 1024) {
             throw new RangeError("KuuTune inventory limit exceeded");
         }

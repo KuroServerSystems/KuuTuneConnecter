@@ -85,6 +85,7 @@ export async function discoverMatter(address, openSocket = url => new WebSocket(
                                 if (typeof value === "boolean") {
                                     sensor.available = true;
                                     sensor.powerOn = value;
+                                    sensor.readFlags = 1;
                                 }
                                 continue;
                             }
