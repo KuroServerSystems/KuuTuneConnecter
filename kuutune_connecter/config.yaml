@@ -31,6 +31,8 @@ schema:
       climate: str?
       climate_fan_fallback: list(off)?
       humidifier_output: bool?
+      water_sensor: str?
+      water_low_state: list(on|off)?
       cloud_id: str?
       control_cloud_id: str?
   cloud:

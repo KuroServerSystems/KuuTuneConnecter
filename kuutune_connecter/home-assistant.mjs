@@ -22,7 +22,7 @@ export class HomeAssistantProvider {
         this.#now = now;
 
         const assigned = new Set();
-        for (const { id, temperature, humidity, power, climate, climate_fan_fallback, humidifier_output } of devices) {
+        for (const { id, temperature, humidity, power, climate, climate_fan_fallback, humidifier_output, water_sensor, water_low_state } of devices) {
             if (typeof id !== "string" || !/^[a-z0-9_-]{1,64}$/.test(id) || this.#devices.has(id)) {
                 throw new TypeError("Each device requires a unique local identifier");
             }
@@ -46,6 +46,12 @@ export class HomeAssistantProvider {
             }
             if (humidifier_output === true && !power?.startsWith("humidifier.")) {
                 throw new TypeError("Humidifier output requires an approved humidifier entity");
+            }
+            if (water_sensor !== undefined || water_low_state !== undefined) {
+                if (humidifier_output !== true || typeof water_sensor !== "string" ||
+                    !/^binary_sensor\.[a-z0-9_]+$/.test(water_sensor) || assigned.has(water_sensor) ||
+                    !["on", "off"].includes(water_low_state)) throw new TypeError("Invalid water sensor assignment");
+                assigned.add(water_sensor);
             }
             this.#devices.set(id, { temperature, humidity, power, climate, humidifierOutput: humidifier_output === true });
         }

@@ -53,7 +53,28 @@ export async function discoverDevices(token, approvedDevices = [], openSocket = 
     }
 }
 
-export function groupDevices(devices, entities, states, approvedDevices = []) {
+function waterReading(power, devices, entities, states, now) {
+    const links = devices.filter(d => d.power === power.entity_id && d.humidifier_output === true);
+    if (links.length !== 1 || !power.device_id ||
+        entities.filter(e => e.entity_id === power.entity_id).length !== 1 ||
+        states.filter(s => s.entity_id === power.entity_id).length !== 1) return {};
+    const { water_sensor: id, water_low_state: low } = links[0];
+    if (!/^binary_sensor\.[a-z0-9_]+$/.test(id) || !["on", "off"].includes(low) ||
+        devices.filter(d => d.water_sensor === id).length !== 1) return {};
+    const sensors = entities.filter(e => e.entity_id === id);
+    const rows = states.filter(s => s.entity_id === id);
+    if (sensors.length !== 1 || rows.length !== 1 || sensors[0].device_id !== power.device_id ||
+        sensors[0].disabled_by || sensors[0].hidden_by || !["on", "off"].includes(rows[0].state)) return {};
+    const stamp = rows[0].last_updated;
+    if (typeof stamp !== "string" ||
+        !/^\d{4}-\d\d-\d\dT([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)$/.test(stamp)) return {};
+    const at = Date.parse(stamp);
+    if (!Number.isFinite(at) || at > now || now - at >= 180000 ||
+        new Date(stamp.slice(0, 10)).toISOString().slice(0, 10) !== stamp.slice(0, 10)) return {};
+    return { water: { low: rows[0].state === low, observedAt: new Date(at).toISOString() } };
+}
+
+export function groupDevices(devices, entities, states, approvedDevices = [], now = Date.now()) {
     const devicesById = new Map(devices.filter(device => !device.disabled_by).map(device => [device.id, device]));
     const statesByEntity = new Map(states.map(state => [state.entity_id, state]));
     const groups = new Map();
@@ -110,6 +131,8 @@ export function groupDevices(devices, entities, states, approvedDevices = []) {
             available: state.state !== "unavailable" && state.state !== "unknown",
             ...(sensor ? { reading: parseSensorState(state, deviceClass) } : {}),
             ...(capability === "power" && ["on", "off"].includes(state.state) ? { powerOn: state.state === "on" } : {}),
+            ...(domain === "humidifier" && entity.platform === "switchbot" && ["on", "off"].includes(state.state)
+                ? waterReading(entity, approvedDevices, entities, states, now) : {}),
             ...(domain === "humidifier" && entity.platform === "switchbot" && humidifierOutputs.has(entity.entity_id) &&
                 ["on", "off"].includes(state.state) && ["normal", "auto"].includes(state.attributes?.mode)
                 ? { humidifierMode: state.attributes.mode } : {}),

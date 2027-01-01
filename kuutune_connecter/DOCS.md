@@ -85,3 +85,7 @@ SwitchBot Bluetoothの超音波加湿器でノーマルモードの加湿出力�
 初期状態は無効です。同じ機器の設定行にある `power` はSwitchBot Bluetoothのエンティティのままにし、`control_cloud_id` には完全なハードウェアアドレスと一致する12桁のID、`ha_matter_power` には対応するMatterの `switch.` エンティティIDを指定します。別の行で電源に登録したスイッチは使えません。
 
 機器名やアドレス末尾だけでは許可しません。対応が一意で、KuuTune側でも「HAOS経由Matter固定」を選択したデジタル電源制御だけが対象です。自動経路、風量、加湿出力、空調の代替にはなりません。利用できないときは他の経路に送信しません。
+
+### 加湿器の水量センサー（任意）
+
+既存のdevicesの加湿器設定（powerとhumidifier_output: true）にwater_sensor（binary_sensorのエンティティID）とwater_low_state（不足時の "on" または "off"）を必ず対で指定。どちらも省略可能。実機の極性確認前は設定しない。同じHA機器の有効なセンサーを既存のget_statesから照合し、last_updatedから3分未満だけ不足フラグとUTC時刻を通常在庫に含める。変化のない値でもlast_reportedで期限を延長しない。古い値・未来・欠測・重複・容量超過時は省略。追加通信なし。

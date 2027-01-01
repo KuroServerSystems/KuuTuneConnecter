@@ -20,11 +20,16 @@ export function createInventoryPublisher(settings, fetchRequest = fetch, allowed
             ...(controlCloudId && endpoints.some(endpoint => allowed.has(endpoint.entityId) || derivedMatterPower.has(endpoint.entityId)) ? { controlCloudId } : {}),
             endpoints: endpoints.map(({ id, entityId, transport, capability, available: detected, reading, powerOn,
                 climateFanFallbackOff, climateModes, fanSpeed, fanPercentage, climateReading, homeAssistantIntegration,
-                humidifierMode, humidifierOutput, humidifierPercentage, matterPowerSourceId, haMatter, readFlags, absentFlags }) => {
+                water, humidifierMode, humidifierOutput, humidifierPercentage, matterPowerSourceId, haMatter, readFlags, absentFlags }) => {
                 const derived = derivedMatterPower.has(entityId);
                 const available = detected && !(derived && transport === "matter" && !allowed.has(entityId));
                 return {
                     id, transport, capability, available,
+                    ...(available && capability === "power" && allowed.has(entityId) && transport === "bluetooth" &&
+                    homeAssistantIntegration === "switchbot-bluetooth" && typeof powerOn === "boolean" &&
+                    typeof water?.low === "boolean" && typeof water.observedAt === "string" &&
+                    Number.isFinite(Date.parse(water.observedAt))
+                    ? { water: { low: water.low, observedAt: new Date(water.observedAt).toISOString() } } : {}),
                     ...(available && Number.isInteger(readFlags) && readFlags ? { readFlags } : {}),
                     ...(available && absentFlags === 16384 ? { absentFlags } : {}),
                     ...(haMatter && derived && detected && !available && transport === "matter" &&
@@ -53,7 +58,7 @@ export function createInventoryPublisher(settings, fetchRequest = fetch, allowed
         let body = JSON.stringify(devices);
         if (Buffer.byteLength(body) > 96 * 1024) {
             body = JSON.stringify(devices, (key, value) =>
-                key === "humidifierMode" || key === "readFlags" || key === "absentFlags" ? undefined : value);
+                key === "water" || key === "humidifierMode" || key === "readFlags" || key === "absentFlags" ? undefined : value);
         }
         if (devices.length > 200 || Buffer.byteLength(body) > 96 * 1024) {
             throw new RangeError("KuuTune inventory limit exceeded");
