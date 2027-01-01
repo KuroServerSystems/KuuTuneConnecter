@@ -74,3 +74,44 @@ test("Matter uses a single read and only sends normalized evidence", async () =>
     assert.equal(direct.absentFlags, 16384);
     assert.doesNotMatch(body, /65531|44555|climate\.test/);
 });
+
+test("humidifier mode is read-only, bounded and requires approved power", async () => {
+    const id = "1".repeat(32), entity_id = "humidifier.mock";
+    for (const mode of ["normal", "auto", "private", null]) {
+        const devices = groupDevices([{ id, name: "mock" }],
+            [{ id: "2".repeat(32), device_id: id, entity_id, platform: "switchbot" }],
+            [{ entity_id, state: "on", attributes: { mode, humidity: 35 } }],
+            [{ power: entity_id, humidifier_output: true }]);
+        assert.equal(JSON.parse(await publish(devices))[0].endpoints[0].humidifierMode, undefined);
+        let ep;
+        await createInventoryPublisher(settings, async (_, request) => {
+            ep = JSON.parse(request.body)[0].endpoints[0];
+            return { status: 204 };
+        }, new Set([entity_id]))(devices);
+        assert.equal(ep.humidifierMode, ["normal", "auto"].includes(mode) ? mode : undefined);
+        assert.equal(ep.humidifierOutput, mode === "normal" ? true : undefined);
+        assert.equal(ep.humidifierPercentage, mode === "normal" ? 35 : undefined);
+    }
+});
+
+test("mode yields to the inventory limit without changing power permissions", async () => {
+    const devices = Array.from({ length: 200 }, (_, i) => ({
+        id: String(i).padStart(32, "0"), name: "あ".repeat(60) + "a".repeat(24),
+        endpoints: [{ id: String(i + 200).padStart(32, "0"), entityId: "humidifier.mock",
+            transport: "bluetooth", homeAssistantIntegration: "switchbot-bluetooth", capability: "power",
+            available: true, powerOn: false, humidifierMode: "auto", readFlags: 3 }]
+    }));
+    let body;
+    await createInventoryPublisher(settings, async (_, request) => {
+        body = request.body;
+        return { status: 204 };
+    }, new Set(["humidifier.mock"]))(devices);
+    assert.ok(Buffer.byteLength(body) <= 96 * 1024);
+    const rows = JSON.parse(body);
+    assert.equal(rows.length, 200);
+    for (const { endpoints: [ep] } of rows) {
+        assert.equal(ep.humidifierMode, undefined);
+        assert.equal(ep.powerOn, false);
+        assert.equal(ep.controllable, true);
+    }
+});

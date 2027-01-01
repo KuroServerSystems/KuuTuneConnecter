@@ -111,6 +111,9 @@ export function groupDevices(devices, entities, states, approvedDevices = []) {
             ...(sensor ? { reading: parseSensorState(state, deviceClass) } : {}),
             ...(capability === "power" && ["on", "off"].includes(state.state) ? { powerOn: state.state === "on" } : {}),
             ...(domain === "humidifier" && entity.platform === "switchbot" && humidifierOutputs.has(entity.entity_id) &&
+                ["on", "off"].includes(state.state) && ["normal", "auto"].includes(state.attributes?.mode)
+                ? { humidifierMode: state.attributes.mode } : {}),
+            ...(domain === "humidifier" && entity.platform === "switchbot" && humidifierOutputs.has(entity.entity_id) &&
                 state.attributes?.mode === "normal" && ["on", "off"].includes(state.state) ? {
                     humidifierOutput: true,
                     ...(Number.isInteger(state.attributes.humidity) && state.attributes.humidity >= 0 && state.attributes.humidity <= 100
